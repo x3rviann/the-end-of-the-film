@@ -1,0 +1,27 @@
+# Render Blueprint: веб-сервис + PostgreSQL. Проверьте актуальные тарифы (plan) перед деплоем —
+# бесплатные планы баз данных обычно ограничены по сроку/объёму.
+databases:
+  - name: endfilm-db
+    plan: free
+
+services:
+  - type: web
+    name: the-end-of-the-film
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'
+    healthCheckPath: /healthz
+    envVars:
+      - key: ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: endfilm-db
+          property: connectionString
+      - key: TMDB_API_KEY
+        sync: false
+      - key: ADMIN_USERNAMES
+        sync: false
+      - key: AUTO_APPROVE_ENDINGS
+        value: "false"

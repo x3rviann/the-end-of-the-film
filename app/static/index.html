@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>the end of the film</title>
+<meta name="description" content="Концовки фильмов и сериалов в одном месте. Узнай финал, не досматривая.">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Unbounded:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
+<header><div class="wrap">
+  <button class="logo glass" id="home">the end <span>of</span> the film<span>.</span></button>
+  <nav class="glass"><i id="drop"></i><button id="navHome" class="on">Главная</button><button id="navCat">Каталог</button><button id="addBtn">Добавить финал</button><button id="adminBtn" hidden>Модерация</button></nav>
+  <button class="glass" id="loginBtn">Войти</button>
+</div></header>
+<main id="app"></main>
+<footer><div class="line"></div><div class="wrap muted"><b>the end <span>of</span> the film.</b><br>Every story has an ending. © 2026
+  <p class="tmdb">Данные о фильмах и постеры: TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</p></div></footer>
+<dialog id="dlg" class="glass"></dialog>
+<div id="toast" class="toast glass" role="status" aria-live="polite"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

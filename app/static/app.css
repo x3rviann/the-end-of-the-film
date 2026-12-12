@@ -1,0 +1,27 @@
+/* Дополнения к демо-стилям (style.css) для рабочей версии */
+a.btn{text-decoration:none;color:inherit}
+a.btn.primary{color:#00081f}
+a{color:var(--sky)}
+
+/* настоящие постеры из TMDB поверх градиентов */
+.art.has-poster::before{background:var(--poster) center 20%/cover no-repeat}
+
+.author{flex-wrap:wrap}
+.spacer{flex:1}
+.badge{padding:2px 10px;border-radius:99px;font-size:12px;font-weight:600;color:var(--sky);box-shadow:inset 0 0 0 1px rgba(143,220,255,.4)}
+.badge.bad{color:#ffb4bf;box-shadow:inset 0 0 0 1px rgba(255,120,140,.5)}
+.link{font-size:13px;color:var(--muted);padding:2px 6px;border-radius:8px;transition:color .2s}
+@media(hover:hover){.link:hover{color:var(--sky)}}
+.comment b{font-weight:700}
+.ctools{margin-left:6px;white-space:nowrap}
+.err{color:#ff9aa8}
+.tmdb{margin-top:10px;font-size:12px;opacity:.7}
+.sub{font-size:20px;margin:34px 0 4px}
+.adm-text{margin:10px 0 14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.empty{padding:22px;margin-top:18px}
+
+.toast{position:fixed;left:50%;bottom:28px;z-index:100;max-width:min(92vw,420px);padding:12px 22px;border-radius:99px;
+  font-size:14px;font-weight:600;text-align:center;opacity:0;pointer-events:none;
+  transform:translate(-50%,20px);transition:opacity .3s,transform .3s}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+@media(max-width:800px){.toast{bottom:96px}}
