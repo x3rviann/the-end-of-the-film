@@ -3,13 +3,27 @@ a.btn{text-decoration:none;color:inherit}
 a.btn.primary{color:#00081f}
 a{color:var(--sky)}
 
-/* настоящие постеры из TMDB поверх градиентов */
-.art.has-poster::before{background:var(--poster) center 20%/cover no-repeat}
+/* постер — настоящий <img>: грузится лениво, раскодируется вне основного потока */
+.art.has-poster::before{background:#05070f}
+.art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 20%;z-index:-2;transition:filter .5s,transform .8s}
+@media(hover:hover){
+  .card .art img{filter:grayscale(1) brightness(.8)}
+  .card:hover .art img{filter:none;transform:scale(1.08)}
+}
+.card:focus-within .art img{filter:none}
+
+/* вся карточка — ссылка (растянутая ссылка поверх карточки) */
+.card{cursor:pointer}
+.card a.show::after{content:"";position:absolute;inset:0;border-radius:inherit;z-index:2}
+.card:has(a.show:focus-visible){outline:2px solid var(--sky);outline-offset:4px}
+.card a.show:focus-visible{outline:0}
 
 .author{flex-wrap:wrap}
 .spacer{flex:1}
 .badge{padding:2px 10px;border-radius:99px;font-size:12px;font-weight:600;color:var(--sky);box-shadow:inset 0 0 0 1px rgba(143,220,255,.4)}
 .badge.bad{color:#ffb4bf;box-shadow:inset 0 0 0 1px rgba(255,120,140,.5)}
+.badge.ai{color:#00081f;background:linear-gradient(120deg,#bdeaff,#5aa8ff);box-shadow:none;font-weight:700;letter-spacing:.04em}
+.ai-note{font-size:12px;color:var(--muted)}
 .link{font-size:13px;color:var(--muted);padding:2px 6px;border-radius:8px;transition:color .2s}
 @media(hover:hover){.link:hover{color:var(--sky)}}
 .comment b{font-weight:700}
@@ -20,8 +34,41 @@ a{color:var(--sky)}
 .adm-text{margin:10px 0 14px;white-space:pre-wrap;overflow-wrap:anywhere}
 .empty{padding:22px;margin-top:18px}
 
+/* список концовок: плавная смена при переключении сезонов */
+#endings{position:relative}
+#endings.swapping{overflow:hidden}
+#endings.out>*{opacity:0;transform:translateY(10px);transition:opacity .16s ease-in,transform .16s ease-in}
+#endings.in>*{animation:rise .5s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0)*70ms)}
+.seasons .btn{transition:transform .25s cubic-bezier(.3,1.8,.5,1),box-shadow .25s,background .35s}
+
+/* ожидание ИИ */
+.ai-wait{display:flex;align-items:center;gap:14px}
+.ai-wait i{flex:none;width:18px;height:18px;border-radius:50%;border:3px solid rgba(143,220,255,.25);border-top-color:var(--sky);animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
 .toast{position:fixed;left:50%;bottom:28px;z-index:100;max-width:min(92vw,420px);padding:12px 22px;border-radius:99px;
   font-size:14px;font-weight:600;text-align:center;opacity:0;pointer-events:none;
   transform:translate(-50%,20px);transition:opacity .3s,transform .3s}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 @media(max-width:800px){.toast{bottom:96px}}
+
+/* ---------- облегчённый режим (слабые устройства / экономия трафика) ----------
+   Убираем только то, что дорого для видеокарты: размытие фона и стекла, бесконечные анимации.
+   Вёрстка, цвета и расположение элементов остаются прежними. */
+.lite .aurora i{filter:none;animation:none;opacity:1}
+.lite .aurora i:nth-child(1){background:radial-gradient(closest-side,rgba(18,56,201,.55),transparent)}
+.lite .aurora i:nth-child(2){background:radial-gradient(closest-side,rgba(79,195,255,.28),transparent)}
+.lite .aurora i:nth-child(3){background:radial-gradient(closest-side,rgba(47,107,255,.3),transparent)}
+.lite .glass{-webkit-backdrop-filter:none;backdrop-filter:none;
+  background:linear-gradient(135deg,rgba(46,56,84,.78),rgba(14,18,34,.88) 55%,rgba(24,40,86,.82))}
+.lite .glass::after{display:none}
+.lite dialog{background:rgba(8,12,28,.97)}
+.lite dialog::backdrop{-webkit-backdrop-filter:none;backdrop-filter:none;background:rgba(0,0,0,.82)}
+.lite .hero h1 em{animation:none;background-position:0 0}
+.lite .card .art::before,.lite .card .art img{filter:none!important;transition:none;transform:none!important}
+.lite .card{content-visibility:auto;contain-intrinsic-size:auto 440px;transition:none}
+.lite .toast{-webkit-backdrop-filter:none;backdrop-filter:none}
+.lite .ai-wait i{animation-duration:1.6s}
+.lite #endings.in>*{animation-duration:.3s;animation-delay:0s}
+.card a.show{transform:none!important} /* иначе transform при наведении «сжимает» растянутую ссылку */
+#endings{display:flow-root} /* поля карточек остаются внутри блока: высота не прыгает при анимации */

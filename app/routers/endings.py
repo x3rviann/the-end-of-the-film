@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..db import get_db
 from ..deps import get_current_user, require_user, user_limit
-from ..models import Comment, Ending, Report, Title, User, Vote
+from ..models import AiAttempt, Comment, Ending, Report, Title, User, Vote
 from ..schemas import CommentIn, EndingIn, ReportIn, VoteIn
 
 router = APIRouter(tags=["endings"])
@@ -55,7 +55,8 @@ def serialize_endings(db: Session, rows: list, me: Optional[User]) -> list:
             "id": e.id,
             "title_id": e.title_id,
             "season": e.season,
-            "author": e.author.username if e.author else "редакция",
+            "author": "ИИ" if e.is_ai else (e.author.username if e.author else "редакция"),
+            "ai": bool(e.is_ai),
             "text": e.text,
             "status": e.status,
             "created_at": e.created_at.isoformat(),
@@ -130,6 +131,10 @@ def delete_ending(ending_id: int, me: User = Depends(require_user), db: Session 
         raise HTTPException(404, "Концовка не найдена")
     if not (me.is_admin or e.author_id == me.id):
         raise HTTPException(403, "Недостаточно прав")
+    if e.is_ai:  # удалённый ИИ-текст заново не генерируем
+        attempt = db.scalar(select(AiAttempt).where(AiAttempt.title_id == e.title_id, AiAttempt.season == e.season))
+        if attempt:
+            attempt.status = "removed"
     db.delete(e)
     db.commit()
     return Response(status_code=204)

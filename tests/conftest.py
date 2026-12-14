@@ -7,7 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 _tmp = tempfile.mkdtemp()
 os.environ["DATABASE_URL"] = f"sqlite:///{_tmp}/test.db"
-os.environ["ADMIN_USERNAMES"] = "boss"
+os.environ["ADMIN_USERNAMES"] = "boss,boss2"
 os.environ["TMDB_API_KEY"] = ""
 os.environ["ENV"] = "development"
 os.environ["SEED_DEMO"] = "true"

@@ -4,10 +4,12 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import require_admin
-from ..models import AuthSession, Comment, Ending, Report, User
+from ..config import settings
+from ..models import AiAttempt, AuthSession, Comment, Ending, Report, Title, User
 from ..schemas import BanIn, StatusIn
 from ..services import enrich_missing, sync_popular
 from ..tmdb import TMDBError, tmdb
+from .ai import ensure_ai_ending
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
 
@@ -102,3 +104,32 @@ def sync_catalog(db: Session = Depends(get_db)):
     except TMDBError as e:
         raise HTTPException(502, str(e)) from None
     return {"imported": imported}
+
+
+@router.post("/ai/generate")
+def ai_generate(limit: int = 5, db: Session = Depends(get_db)):
+    """Создаёт ИИ-концовки для популярных фильмов/сезонов, у которых ещё нет концовок."""
+    if not settings.ai_enabled:
+        raise HTTPException(400, "ИИ не настроен (нужны переменные AI_* или ANTHROPIC_API_KEY)")
+    limit = min(max(limit, 1), 10)
+    have = {(a, b) for a, b in db.execute(select(Ending.title_id, Ending.season).where(Ending.status == "approved"))}
+    tried = {(a, b) for a, b in db.execute(select(AiAttempt.title_id, AiAttempt.season))}
+    todo = []
+    for t in db.scalars(select(Title).order_by(Title.popularity.desc(), Title.id).limit(300)):
+        seasons = [0] if t.media_type == "movie" else range(1, (t.seasons or 1) + 1)
+        todo += [(t, s) for s in seasons if (t.id, s) not in have and (t.id, s) not in tried]
+    stats = {"created": 0, "none": 0, "errors": 0}
+    done = 0
+    for t, s in todo[:limit]:
+        status, _ending = ensure_ai_ending(db, t, s)
+        done += 1
+        if status == "created":
+            stats["created"] += 1
+        elif status in ("none", "exists"):
+            stats["none"] += 1
+        else:
+            stats["errors"] += 1
+            if status == "limit":
+                break
+    stats["left"] = max(len(todo) - done, 0)
+    return stats

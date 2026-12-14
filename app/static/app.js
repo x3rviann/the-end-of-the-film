@@ -8,11 +8,12 @@ const TYPE_LABEL = {movie: 'Фильм', tv: 'Сериал'};
 
 const dlg = $('#dlg');
 const calm = matchMedia('(prefers-reduced-motion:reduce)');
+let lite = document.documentElement.classList.contains('lite');
 
-let me = null, filter = 'all', query = '', view = 'home';
-let current = null, season = 1, pendingSeason = null, endings = [];
+let me = null, meta = {ai: false}, filter = 'all', query = '', view = 'home';
+let current = null, season = 1, pendingSeason = null, endings = [], aiState = null;
 let adding = false, pinned = false, scrollTarget = null;
-let routeSeq = 0, gridSeq = 0, timer, searchT, toastT, dropAt = null;
+let routeSeq = 0, gridSeq = 0, swapSeq = 0, aiSeq = 0, timer, searchT, toastT, dropAt = null;
 
 /* ---------- API ---------- */
 async function api(path, {method = 'GET', body} = {}) {
@@ -76,14 +77,16 @@ async function route({keepScroll = false} = {}) {
 addEventListener('hashchange', () => route());
 
 /* ---------- общие куски разметки ---------- */
-function art(t, cls, label) {
-  const poster = t.poster ? ` style="--poster:url('${esc(t.poster)}')"` : '';
-  return `<div class="art a${t.id % 3 + 1} ${t.poster ? 'has-poster' : ''} ${cls}"${poster}>${label || ''}</div>`;
+/* постер — <img>: ленивая загрузка и асинхронное декодирование; на слабых устройствах берём файл поменьше */
+function art(t, cls, label, eager) {
+  const src = t.poster && (lite ? t.poster.replace('/w500/', '/w342/') : t.poster);
+  const img = src ? `<img src="${esc(src)}" alt="" decoding="async" ${eager ? 'fetchpriority="high"' : 'loading="lazy"'}>` : '';
+  return `<div class="art a${t.id % 3 + 1} ${src ? 'has-poster' : ''} ${cls}">${img}${label || ''}</div>`;
 }
 
 /* ---------- главная ---------- */
 async function renderHome() {
-  view = 'home'; current = null;
+  view = 'home'; current = null; ++aiSeq;
   $('#app').innerHTML = `<div class="enter"><section class="hero"><div class="wrap">
     <div class="eyebrow">Your story. Their ending.</div>
     <h1><span>Не хочешь досматривать?</span><em>Узнай финал.</em></h1>
@@ -123,11 +126,12 @@ async function loadGrid() {
   }
   if (seq !== gridSeq || view !== 'home' || !$('#grid')) return;
   grid.removeAttribute('aria-busy');
+  /* вся карточка кликабельна: ссылка растянута на карточку через ::after (см. app.css) */
   grid.innerHTML = list.map(t => `<article class="card glass">
     ${art(t, 'cover', `<small>${t.year || '—'} · ${t.type === 'movie' ? 'MOVIE' : 'SERIES'}</small>${t.poster ? '' : esc(t.original)}`)}
     <div class="body">${t.genre ? `<span class="tag">${esc(t.genre)}</span>` : ''}<h3>${esc(t.title)}</h3>
     <p class="muted">${esc(t.overview).slice(0, 140)}${t.overview.length > 140 ? '…' : ''}</p>
-    <a class="btn show" href="#/t/${t.id}">◉ Показать спойлер${t.endings ? ` · ${t.endings}` : ''}</a></div></article>`).join('')
+    <a class="btn show" href="#/t/${t.id}" aria-label="Открыть: ${esc(t.title)}">◉ Показать спойлер${t.endings ? ` · ${t.endings}` : ''}</a></div></article>`).join('')
     || '<p class="muted">Ничего не найдено.</p>';
 }
 
@@ -140,21 +144,26 @@ async function showTitle(id, seq) {
   if (t.type === 'tv') s = Math.min(Math.max(s, 1), t.seasons || 1);
   const list = await api(`/titles/${id}/endings` + (t.type === 'tv' ? `?season=${s}` : ''));
   if (seq !== routeSeq) return;
-  current = t; season = s; endings = list; view = 'title';
-  drawTitle([], [], true);
+  current = t; season = s; endings = list; view = 'title'; aiState = null; ++swapSeq; ++aiSeq;
+  drawTitle();
+  ensureAi(t, s);
 }
-const openIds = () => $$('article.box').filter(x => x.querySelector('.spoiler.open')).map(x => +x.dataset.e);
-const talkIds = () => $$('article.box').filter(x => x.querySelector('details[open]')).map(x => +x.dataset.e);
-const redraw = () => drawTitle(openIds(), talkIds(), false);
+
+const openIds = () => $$('#endings article.box').filter(x => x.querySelector('.spoiler.open')).map(x => +x.dataset.e);
+const talkIds = () => $$('#endings article.box').filter(x => x.querySelector('details[open]')).map(x => +x.dataset.e);
+const redraw = () => paintEndings(openIds(), talkIds());
 
 function endingHTML(e, opened, talks) {
   const ok = e.status === 'approved';
   const badge = e.status === 'pending' ? '<span class="badge">На модерации</span>'
     : e.status === 'rejected' ? '<span class="badge bad">Отклонена</span>' : '';
+  const who = e.ai
+    ? '<span class="badge ai" title="Текст сгенерирован искусственным интеллектом">✦ ИИ</span><span class="ai-note">Сгенерировано ИИ · может содержать ошибки</span>'
+    : `Автор: ${esc(e.author)}`;
   const tools = (ok && !e.mine ? '<button class="link" data-rep>⚑ Пожаловаться</button>' : '')
     + (e.can_delete ? '<button class="link" data-del>Удалить</button>' : '');
   return `<article class="box glass" data-e="${e.id}">
-    <div class="muted author"><i></i>Автор: ${esc(e.author)} ${badge}<span class="spacer"></span>${tools}</div>
+    <div class="muted author"><i></i>${who} ${badge}<span class="spacer"></span>${tools}</div>
     <div class="spoiler ${opened.includes(e.id) ? 'open' : ''}"><p>${esc(e.text)}</p><button type="button" class="btn">Показать спойлер</button></div>
     ${ok ? `<div class="row"><span class="muted">Достоверно?</span>
       <button class="btn ${e.my === 1 ? 'on' : ''}" data-v="1">👍 ${e.up}</button>
@@ -166,22 +175,102 @@ function endingHTML(e, opened, talks) {
   </article>`;
 }
 
-function drawTitle(opened = [], talks = [], animate = true) {
+function endingsInner(opened, talks) {
+  if (endings.length) return endings.map(e => endingHTML(e, opened, talks)).join('');
+  if (aiState === 'loading') return '<div class="box glass muted ai-wait" role="status"><i></i><span>ИИ готовит краткую концовку…</span></div>';
+  return '<div class="box glass muted empty">Концовки пока нет. Добавьте первую!</div>';
+}
+
+/* Перерисовывает только список концовок. animate: плавная смена (высота + появление карточек по очереди) */
+function paintEndings(opened = [], talks = [], animate = false) {
+  const box = $('#endings');
+  if (!box) return;
+  const h0 = box.offsetHeight;
+  box.innerHTML = endingsInner(opened, talks);
+  bindEndings();
+  box.classList.remove('out');
+  box.getAnimations().forEach(a => a.cancel());
+  if (!animate || calm.matches) { box.classList.remove('in', 'swapping'); return; }
+  const h1 = box.offsetHeight;
+  [...box.children].forEach((c, i) => c.style.setProperty('--i', Math.min(i, 6)));
+  box.classList.add('in', 'swapping');
+  const last = box.lastElementChild;
+  if (last) last.addEventListener('animationend', () => box.classList.remove('in'), {once: true});
+  if (h0 !== h1) {
+    const a = box.animate([{height: h0 + 'px'}, {height: h1 + 'px'}], {duration: 320, easing: 'cubic-bezier(.2,.8,.2,1)'});
+    a.onfinish = a.oncancel = () => box.classList.remove('swapping');
+  } else box.classList.remove('swapping');
+}
+
+function drawTitle() {
   const t = current;
-  $('#app').innerHTML = `<div class="wrap film ${animate ? 'enter' : ''}"><a class="btn" href="#/">← Назад</a>
-  <div class="page"><div class="side glass">${art(t, 'poster', t.poster ? '' : esc(t.title))}</div><section>
+  $('#app').innerHTML = `<div class="wrap film enter"><a class="btn" href="#/">← Назад</a>
+  <div class="page"><div class="side glass">${art(t, 'poster', t.poster ? '' : esc(t.title), true)}</div><section>
     <div class="eyebrow">${TYPE_LABEL[t.type]} · ${t.year || '—'}</div><h2>${esc(t.title)}</h2><p class="muted">${esc(t.overview)}</p>
     ${t.type === 'tv' ? `<div class="row seasons">${Array.from({length: t.seasons}, (_, i) => `<button class="btn ${season === i + 1 ? 'on' : ''}" data-s="${i + 1}">Сезон ${i + 1}</button>`).join('')}</div>` : ''}
-    ${endings.map(e => endingHTML(e, opened, talks)).join('') || '<div class="box glass muted empty">Концовки пока нет. Добавьте первую!</div>'}
+    <div id="endings" aria-live="polite"></div>
   </section></div></div>`;
+  $$('[data-s]').forEach(b => b.onclick = () => switchSeason(+b.dataset.s));
+  paintEndings();
+}
 
-  $$('[data-s]').forEach(b => b.onclick = safe(async () => {
-    const n = +b.dataset.s;
-    endings = await api(`/titles/${t.id}/endings?season=${n}`);
-    season = n; drawTitle([], [], false);
-  }));
+/* Переключение сезона: старые концовки гаснут, пока грузятся новые, затем новые плавно «вырастают» */
+async function switchSeason(n) {
+  const t = current, box = $('#endings');
+  if (!t || !box || n === season) return;
+  const prev = season, seq = ++swapSeq;
+  ++aiSeq;
+  season = n; aiState = null;
+  $$('[data-s]').forEach(b => b.classList.toggle('on', +b.dataset.s === n));
+  box.classList.remove('in');
+  box.classList.add('out');
+  const faded = new Promise(r => setTimeout(r, calm.matches ? 0 : 170));
+  let list;
+  try { [list] = await Promise.all([api(`/titles/${t.id}/endings?season=${n}`), faded]); }
+  catch (e) {
+    if (seq !== swapSeq) return;
+    season = prev;
+    $$('[data-s]').forEach(b => b.classList.toggle('on', +b.dataset.s === prev));
+    box.classList.remove('out');
+    return fail(e);
+  }
+  if (seq !== swapSeq || current !== t) return; // пользователь уже ушёл дальше
+  endings = list;
+  paintEndings([], [], true);
+  ensureAi(t, n);
+}
 
-  $$('article.box').forEach(a => {
+/* Обновить список без перезагрузки страницы (после входа/выхода), сохранив раскрытые спойлеры */
+async function refreshEndings() {
+  const t = current;
+  if (!t) return;
+  const opened = openIds(), talks = talkIds();
+  try { endings = await api(`/titles/${t.id}/endings` + (t.type === 'tv' ? `?season=${season}` : '')); }
+  catch { return; }
+  if (current === t) paintEndings(opened, talks);
+}
+
+/* Если у этого фильма/сезона ещё нет концовок — просим ИИ написать первую (с пометкой «ИИ») */
+async function ensureAi(t, s) {
+  if (!meta.ai || endings.length || current !== t) return;
+  const seq = ++aiSeq;
+  aiState = 'loading';
+  paintEndings();
+  let r;
+  try { r = await api(`/titles/${t.id}/ai-ending?` + new URLSearchParams({season: t.type === 'tv' ? s : 0}), {method: 'POST'}); }
+  catch { r = {status: 'error'}; }
+  if (seq !== aiSeq || current !== t || season !== s) return;
+  aiState = null;
+  if (r.ending) endings = [r.ending];
+  else if (r.status === 'exists') {
+    try { endings = await api(`/titles/${t.id}/endings` + (t.type === 'tv' ? `?season=${s}` : '')); } catch {}
+    if (seq !== aiSeq || current !== t) return;
+  }
+  paintEndings([], [], true);
+}
+
+function bindEndings() {
+  $$('#endings article.box').forEach(a => {
     const e = endings.find(x => x.id === +a.dataset.e);
     a.querySelector('.spoiler .btn').onclick = () => a.querySelector('.spoiler').classList.add('open');
     a.querySelectorAll('[data-v]').forEach(b => b.onclick = () => needUser(safe(async () => {
@@ -220,10 +309,10 @@ async function renderAdmin(seq) {
   if (!me || !me.is_admin) { history.replaceState(null, '', '#/'); return renderHome(seq); }
   const [pend, reps] = await Promise.all([api('/admin/endings?status=pending'), api('/admin/reports')]);
   if (seq !== routeSeq) return;
-  view = 'admin'; current = null;
+  view = 'admin'; current = null; ++aiSeq;
   const banBtn = id => id ? `<button class="btn" data-ban="${id}">Заблокировать автора</button>` : '';
   $('#app').innerHTML = `<div class="wrap film enter admin"><div class="eyebrow">Модерация</div><h2>Панель модератора</h2>
-    <div class="row" style="margin-top:18px"><button class="btn" id="sync">Обновить каталог из TMDB</button></div>
+    <div class="row" style="margin-top:18px"><button class="btn" id="sync">Обновить каталог из TMDB</button>${meta.ai ? '<button class="btn" id="aigen">ИИ-концовки для популярных (5 шт.)</button>' : ''}</div>
     <h3 class="sub">Новые концовки (${pend.length})</h3>
     ${pend.map(p => `<article class="box glass"><div class="muted"><a href="#/t/${p.title_id}">${esc(p.title)}</a>${p.season ? ` · сезон ${p.season}` : ''} · автор: ${esc(p.author)}</div>
       <p class="adm-text">${esc(p.text)}</p>
@@ -234,6 +323,14 @@ async function renderAdmin(seq) {
       <div class="row"><button class="btn" data-rdel="${i}">Удалить</button><button class="btn" data-rok="${r.id}">Отклонить жалобу</button>${banBtn(r.target.author_id)}</div></article>`).join('') || '<div class="box glass muted empty">Жалоб нет.</div>'}</div>`;
   const refresh = () => route({keepScroll: true});
   $('#sync').onclick = safe(async () => { const r = await api('/admin/sync', {method: 'POST'}); toast('Импортировано: ' + r.imported); });
+  const gen = $('#aigen');
+  if (gen) gen.onclick = safe(async () => {
+    gen.disabled = true; gen.textContent = 'ИИ пишет концовки…';
+    try {
+      const r = await api('/admin/ai/generate?limit=5', {method: 'POST'});
+      toast(`Создано: ${r.created}, ИИ не знает: ${r.none}, ошибок: ${r.errors}, осталось: ${r.left}`);
+    } finally { gen.disabled = false; gen.textContent = 'ИИ-концовки для популярных (5 шт.)'; }
+  });
   $$('[data-st]').forEach(b => b.onclick = safe(async () => {
     await api(`/admin/endings/${b.dataset.id}/status`, {method: 'POST', body: {status: b.dataset.st}}); refresh();
   }));
@@ -294,7 +391,7 @@ function authDialog(mode, then) {
     }
     header(); dlg.close();
     if (then) await then();
-    route({keepScroll: true});
+    if (view === 'title') await refreshEndings(); else route({keepScroll: true});
   };
 }
 
@@ -373,7 +470,9 @@ $('#loginBtn').onclick = safe(async () => {
   if (!me) { authDialog('login'); return; }
   await api('/auth/logout', {method: 'POST'});
   me = null; header(); toast('Вы вышли');
-  if (view === 'admin') go('#/'); else route({keepScroll: true});
+  if (view === 'admin') go('#/');
+  else if (view === 'title') refreshEndings();
+  else route({keepScroll: true});
 });
 const goHome = () => { query = ''; filter = 'all'; go('#/'); };
 $('#home').onclick = $('#navHome').onclick = goHome;
@@ -421,24 +520,38 @@ function flowDrop(d, x, w) {
     {transform: `translateX(${x}px) scaleY(1)`, width: w + 'px'}
   ], {duration: 620, easing: 'ease-in-out'});
 }
-addEventListener('scroll', markNav, {passive: true});
-addEventListener('resize', markNav);
+/* scroll/resize приходят очень часто: обновляем навигацию не чаще раза за кадр */
+let navQueued = false;
+const queueNav = () => { if (navQueued) return; navQueued = true; requestAnimationFrame(() => { navQueued = false; markNav(); }); };
+addEventListener('scroll', queueNav, {passive: true});
+addEventListener('resize', queueNav);
 document.fonts && document.fonts.ready.then(markNav);
 dlg.addEventListener('close', () => { if (!dlg.open) { adding = false; dlg.style.animation = ''; } markNav(); });
 new MutationObserver(markNav).observe($('#app'), {childList: true});
-addEventListener('pointermove', e => {
-  const g = e.target.closest && e.target.closest('.glass'); if (!g) return;
-  const r = g.getBoundingClientRect();
-  g.style.setProperty('--x', e.clientX - r.left + 'px'); g.style.setProperty('--y', e.clientY - r.top + 'px');
-}, {passive: true});
 
-/* Настоящее преломление по краям (Chromium). В остальных браузерах остаётся матовое стекло. */
-if (navigator.userAgentData && navigator.userAgentData.brands.some(b => b.brand === 'Chromium')) {
+/* блик под курсором: только где есть мышь и не в облегчённом режиме; не чаще раза за кадр */
+if (!lite && matchMedia('(hover:hover)').matches) {
+  let glowEvt = null;
+  addEventListener('pointermove', e => {
+    const g = e.target.closest && e.target.closest('.glass'); if (!g) return;
+    if (!glowEvt) requestAnimationFrame(() => {
+      const ev = glowEvt; glowEvt = null;
+      const r = g.getBoundingClientRect();
+      g.style.setProperty('--x', ev.clientX - r.left + 'px'); g.style.setProperty('--y', ev.clientY - r.top + 'px');
+    });
+    glowEvt = e;
+  }, {passive: true});
+}
+
+/* Настоящее преломление по краям шапки (только Chromium и не в облегчённом режиме).
+   В остальных браузерах остаётся матовое стекло. */
+if (!lite && navigator.userAgentData && navigator.userAgentData.brands.some(b => b.brand === 'Chromium')) {
   const NS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(NS, 'svg');
   svg.setAttribute('width', '0'); svg.setAttribute('height', '0'); svg.style.position = 'absolute';
   document.body.appendChild(svg);
   $$('header .glass').forEach((el, i) => new ResizeObserver(() => {
+    if (lite) return;
     const w = el.offsetWidth, h = el.offsetHeight; if (!w || !h) return;
     const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
     const ctx = cv.getContext('2d'), img = ctx.createImageData(w, h), rad = Math.min(w, h) / 2, edge = 18;
@@ -455,10 +568,48 @@ if (navigator.userAgentData && navigator.userAgentData.brands.some(b => b.brand 
   }).observe(el));
 }
 
+/* ---------- режим отображения ---------- */
+const PERF = ['auto', 'lite', 'full'], PERF_NAME = {auto: 'авто', lite: 'лёгкий', full: 'полный'};
+function perfLabel() {
+  const m = document.documentElement.dataset.perf || 'auto';
+  $('#perf').textContent = `Режим отображения: ${PERF_NAME[m]}${m === 'auto' && lite ? ' (включён лёгкий)' : ''} · сменить`;
+}
+$('#perf').onclick = () => {
+  const m = document.documentElement.dataset.perf || 'auto';
+  try { localStorage.setItem('perf', PERF[(PERF.indexOf(m) + 1) % PERF.length]); } catch {}
+  location.reload();
+};
+/* Авто-режим: если страница стабильно рисуется медленнее ~25 кадров/с, переходим на облегчённый вид */
+function probeFrames() {
+  if (lite || document.documentElement.dataset.perf !== 'auto') return;
+  const dts = []; let last = 0, aborted = false;
+  document.addEventListener('visibilitychange', () => { aborted = true; }, {once: true});
+  setTimeout(function tick() {
+    requestAnimationFrame(function frame(t) {
+      if (aborted) return;
+      if (last) dts.push(t - last);
+      last = t;
+      if (dts.length < 90) return requestAnimationFrame(frame);
+      dts.sort((a, b) => a - b);
+      if (dts[45] > 40) {
+        document.documentElement.classList.add('lite'); lite = true;
+        $$('header .glass').forEach(el => { el.style.backdropFilter = ''; });
+        perfLabel();
+        toast('Включён облегчённый режим: так сайт будет работать плавнее');
+      }
+    });
+  }, 3000);
+}
+
 /* ---------- старт ---------- */
 (async () => {
-  try { me = await api('/auth/me'); } catch {}
+  perfLabel();
+  await Promise.all([
+    api('/auth/me').then(u => { me = u; }).catch(() => {}),
+    api('/meta').then(m => { meta = m; }).catch(() => {}),
+  ]);
   header();
   await route();
   markNav();
+  probeFrames();
 })();

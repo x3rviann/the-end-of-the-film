@@ -44,5 +44,27 @@ class Settings:
         self.cookie_secure = _env_bool("COOKIE_SECURE", self.production)
         self.seed_demo = _env_bool("SEED_DEMO", True)
 
+        # ИИ-концовки. Два варианта подключения (достаточно одного):
+        #   1) ANTHROPIC_API_KEY — Claude через API Anthropic;
+        #   2) AI_API_KEY + AI_BASE_URL + AI_MODEL — любой OpenAI-совместимый сервис
+        #      (Groq, Google Gemini, OpenRouter, DeepSeek и т. п.).
+        anthropic_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
+        generic_key = os.getenv("AI_API_KEY", "").strip()
+        self.ai_provider = ""
+        self.ai_key = ""
+        self.ai_base_url = os.getenv("AI_BASE_URL", "").strip().rstrip("/")
+        self.ai_model = os.getenv("AI_MODEL", "").strip()
+        if anthropic_key:
+            self.ai_provider, self.ai_key = "anthropic", anthropic_key
+            self.ai_model = self.ai_model or "claude-sonnet-5-5"
+        elif generic_key and self.ai_base_url and self.ai_model:
+            self.ai_provider, self.ai_key = "openai", generic_key
+        # защита бюджета: сколько обращений к ИИ допускается за 24 часа
+        self.ai_daily_limit = int(os.getenv("AI_DAILY_LIMIT", "100"))
+
+    @property
+    def ai_enabled(self) -> bool:
+        return bool(self.ai_provider)
+
 
 settings = Settings()

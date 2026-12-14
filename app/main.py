@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import threading
 from contextlib import asynccontextmanager
@@ -5,13 +6,14 @@ from urllib.parse import urlparse
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import services
 from .config import STATIC_DIR, settings
-from .db import Base, SessionLocal, engine
-from .routers import admin, auth, catalog, endings
+from .db import Base, SessionLocal, engine, ensure_schema
+from .routers import admin, ai, auth, catalog, endings
 from .tmdb import tmdb
 
 logging.basicConfig(level=logging.INFO)
@@ -30,6 +32,7 @@ CSP = (
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     Base.metadata.create_all(engine)
+    ensure_schema()
     with SessionLocal() as db:
         if settings.seed_demo:
             services.seed_demo(db)
@@ -46,6 +49,9 @@ app = FastAPI(
     redoc_url=None,
     openapi_url=None if settings.production else "/openapi.json",
 )
+
+
+app.add_middleware(GZipMiddleware, minimum_size=700)  # JS/CSS/JSON в несколько раз меньше по сети
 
 
 @app.exception_handler(RequestValidationError)
@@ -70,12 +76,15 @@ async def security_middleware(request: Request, call_next):
         h.setdefault("Content-Security-Policy", CSP)
     if path.startswith("/api/"):
         h.setdefault("Cache-Control", "no-store")
+    elif path.startswith("/static/"):
+        # файлы подключены с ?v=<хэш>, поэтому их можно кэшировать «навсегда»
+        h.setdefault("Cache-Control", "public, max-age=31536000, immutable" if "v" in request.query_params else "no-cache")
     if settings.production:
         h.setdefault("Strict-Transport-Security", "max-age=31536000")
     return response
 
 
-for r in (auth.router, catalog.router, endings.router, admin.router):
+for r in (auth.router, catalog.router, endings.router, ai.router, admin.router):
     app.include_router(r, prefix="/api")
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -86,6 +95,48 @@ def healthz():
     return {"ok": True}
 
 
+def _asset_version() -> str:
+    """Короткий хэш содержимого статики: меняется при любом обновлении файлов."""
+    h = hashlib.sha1(usedforsecurity=False)
+    for p in sorted(STATIC_DIR.rglob("*")):
+        if p.is_file() and p.name != "index.html":
+            h.update(p.name.encode())
+            h.update(p.read_bytes())
+    return h.hexdigest()[:10]
+
+
+_index_cache: dict = {}
+
+
+def _index_html() -> str:
+    if settings.production and "html" in _index_cache:
+        return _index_cache["html"]
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8").replace("__V__", _asset_version())
+    _index_cache["html"] = html
+    return html
+
+
 @app.get("/", include_in_schema=False)
 def index():
-    return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
+    return HTMLResponse(_index_html(), headers={"Cache-Control": "no-cache"})
+
+
+# Значки сайта: браузеры запрашивают их из корня (/favicon.ico и т. д.)
+_ROOT_FILES = {
+    "favicon.ico": "image/x-icon",
+    "favicon.svg": "image/svg+xml",
+    "apple-touch-icon.png": "image/png",
+    "icon-192.png": "image/png",
+    "icon-512.png": "image/png",
+    "manifest.webmanifest": "application/manifest+json",
+}
+
+
+def _root_file(name: str, mime: str):
+    def handler():
+        return FileResponse(STATIC_DIR / name, media_type=mime, headers={"Cache-Control": "public, max-age=86400"})
+    return handler
+
+
+for _name, _mime in _ROOT_FILES.items():
+    app.add_api_route("/" + _name, _root_file(_name, _mime), include_in_schema=False)

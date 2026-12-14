@@ -13,6 +13,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
+from sqlalchemy import false as sql_false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -78,6 +79,8 @@ class Ending(Base):
     )
     text: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(10), default="pending", index=True)
+    # True — текст написан ИИ (сайт обязан показывать на нём пометку)
+    is_ai: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sql_false())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     title: Mapped[Title] = relationship(lazy="joined")
@@ -124,3 +127,20 @@ class Report(Base):
     reason: Mapped[str] = mapped_column(String(300))
     resolved: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AiAttempt(Base):
+    """Одна попытка сгенерировать ИИ-концовку для фильма/сезона.
+
+    Строка защищает от повторных платных запросов: если ИИ не знает концовку
+    ('no_data') или админ удалил сгенерированный текст ('removed'), заново она не запрашивается.
+    """
+
+    __tablename__ = "ai_attempts"
+    __table_args__ = (UniqueConstraint("title_id", "season", name="uq_ai_attempt"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title_id: Mapped[int] = mapped_column(ForeignKey("titles.id", ondelete="CASCADE"), index=True)
+    season: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(10))  # ok | no_data | removed
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
